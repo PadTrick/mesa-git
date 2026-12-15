@@ -2,11 +2,11 @@
 #   USER CONFIGURATION
 # ======================
 
-# Branch (default: main; for 26.2.x use "26.2")
+# Branch or tag (default: main; e.g. "26.3" for branch, or "26.3.2" / "mesa-26.3.2" for tag)
 MESA_BRANCH="main"
 
-# Commit or tag (empty = latest commit of MESA_BRANCH;
-# set to release commit or tag e.g. "mesa-26.2.7" if desired)
+# Commit (empty = latest commit of MESA_BRANCH;
+# ignored if MESA_BRANCH resolves to a tag)
 MESA_COMMIT=""
 
 # Merge Requests (empty = none)
@@ -74,11 +74,12 @@ _has_driver() {
 }
 
 _base_makedepends=(
-  git meson ninja bison flex python-mako python-packaging python-ply python-yaml
+  git meson ninja bison flex byacc python-mako python-packaging python-ply python-yaml
   llvm libdrm wayland wayland-protocols
   libx11 libxrandr libxshmfence libxcb libxxf86vm libxdamage
   vulkan-icd-loader libglvnd libunwind lm_sensors
   glslang libdisplay-info
+  spirv-llvm-translator rust rust-bindgen cbindgen
 )
 
 _base_lib32_makedepends=(
@@ -86,6 +87,7 @@ _base_lib32_makedepends=(
   lib32-libx11 lib32-libxcb lib32-libxrandr lib32-libxshmfence
   lib32-libxxf86vm lib32-libxdamage lib32-vulkan-icd-loader
   lib32-libglvnd lib32-libunwind
+  lib32-libva lib32-spirv-llvm-translator lib32-rust-libs
 )
 
 _intel_deps=(
@@ -164,13 +166,33 @@ pkgver() {
 prepare() {
   cd "$srcdir/mesa"
 
-  echo ">> Using branch: $MESA_BRANCH"
-  git fetch origin --prune
-  git checkout -B "$MESA_BRANCH" "origin/$MESA_BRANCH"
+  git fetch origin --prune --tags
 
-  if [[ -n "$MESA_COMMIT" ]]; then
-    echo ">> Using commit/ref: $MESA_COMMIT"
-    git checkout "$MESA_COMMIT"
+  local _is_tag=0
+  echo ">> Resolving MESA_BRANCH: $MESA_BRANCH"
+  if git show-ref --verify --quiet "refs/remotes/origin/$MESA_BRANCH"; then
+    echo ">> Using branch: $MESA_BRANCH"
+    git checkout -B "$MESA_BRANCH" "origin/$MESA_BRANCH"
+  elif git rev-parse -q --verify "refs/tags/$MESA_BRANCH" >/dev/null; then
+    echo ">> Using tag: $MESA_BRANCH"
+    git checkout -f "refs/tags/$MESA_BRANCH"
+    _is_tag=1
+  elif git rev-parse -q --verify "refs/tags/mesa-$MESA_BRANCH" >/dev/null; then
+    echo ">> Using tag: mesa-$MESA_BRANCH"
+    git checkout -f "refs/tags/mesa-$MESA_BRANCH"
+    _is_tag=1
+  else
+    echo "ERROR: Branch or tag '$MESA_BRANCH' not found on origin!"
+    return 1
+  fi
+
+  if [[ "$_is_tag" == "1" ]]; then
+    if [[ -n "$MESA_COMMIT" ]]; then
+      echo ">> Note: MESA_BRANCH resolved to a tag; ignoring MESA_COMMIT ($MESA_COMMIT)"
+    fi
+  elif [[ -n "$MESA_COMMIT" ]]; then
+    echo ">> Using commit: $MESA_COMMIT"
+    git checkout -f "$MESA_COMMIT"
   fi
 
   if (( ${#MESA_MRS[@]} )); then
@@ -373,3 +395,10 @@ package_lib32-mesa-git-custom() {
   find "$pkgdir/usr/lib32" -name '*.a' -delete
   find "$pkgdir/usr/lib32" -name '*.la' -delete
 }
+
+#potential fix for repo clone error
+# git config --global http.version HTTP/1.1
+# git config --global http.postBuffer 524288000
+#alternative
+# rm -rf mesa
+# git clone --bare --depth=200 --branch 26.2 https://gitlab.freedesktop.org/mesa/mesa.git mesa
